@@ -32,8 +32,9 @@ resource "aws_acm_certificate" "app" {
   count    = local.use_domain ? 1 : 0
   provider = aws.us_east_1
 
-  domain_name       = local.app_fqdn
-  validation_method = "DNS"
+  domain_name               = local.app_fqdn
+  subject_alternative_names = [for a in local.app_aliases : a if a != local.app_fqdn]
+  validation_method         = "DNS"
 
   lifecycle {
     create_before_destroy = true
@@ -85,7 +86,7 @@ resource "aws_cloudfront_distribution" "frontend" {
 
   enabled             = true
   comment             = "${local.name} web UI"
-  aliases             = [local.app_fqdn]
+  aliases             = local.app_aliases
   default_root_object = "index.html"
   http_version        = "http2and3"
   price_class         = "PriceClass_200" # includes Asia (Singapore, Hong Kong, ...)
@@ -134,12 +135,18 @@ resource "aws_cloudfront_distribution" "frontend" {
   }
 }
 
+# A + AAAA alias records for every web UI name (apex and www, or the single subdomain).
 resource "aws_route53_record" "app" {
-  for_each = local.use_domain ? toset(["A", "AAAA"]) : toset([])
+  for_each = {
+    for pair in setproduct(local.app_aliases, ["A", "AAAA"]) : "${pair[0]} ${pair[1]}" => {
+      name = pair[0]
+      type = pair[1]
+    }
+  }
 
   zone_id = data.aws_route53_zone.main[0].zone_id
-  name    = local.app_fqdn
-  type    = each.key
+  name    = each.value.name
+  type    = each.value.type
 
   alias {
     name                   = aws_cloudfront_distribution.frontend[0].domain_name

@@ -13,7 +13,15 @@ locals {
   # IP mode (domain_name empty): S3 static website + http://<Elastic IP>, plain HTTP, for trying the stack out.
   use_domain = var.domain_name != ""
 
-  app_fqdn = local.use_domain ? "${var.app_subdomain}.${var.domain_name}" : ""
+  # app_subdomain = "" serves the web UI on the apex domain, plus www.<domain> as an alias.
+  app_fqdn = (
+    !local.use_domain ? "" :
+    var.app_subdomain == "" ? var.domain_name : "${var.app_subdomain}.${var.domain_name}"
+  )
+  app_aliases = (
+    !local.use_domain ? [] :
+    var.app_subdomain == "" ? [var.domain_name, "www.${var.domain_name}"] : [local.app_fqdn]
+  )
   api_fqdn = local.use_domain ? "${var.api_subdomain}.${var.domain_name}" : ""
 
   app_url = (

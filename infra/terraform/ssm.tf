@@ -14,7 +14,7 @@ locals {
   env_plain = {
     ENVIRONMENT          = "production"
     FRONTEND_BASE_URL    = local.app_url
-    CORS_ORIGINS         = local.app_url
+    CORS_ORIGINS         = local.use_domain ? join(",", [for a in local.app_aliases : "https://${a}"]) : local.app_url
     M5_SALES_CSV_PATH    = "${local.data_dir}/m5/sales_train_evaluation.csv"
     M5_CALENDAR_CSV_PATH = "${local.data_dir}/m5/calendar.csv"
     # Read by the worker only (the API unit forces 0).

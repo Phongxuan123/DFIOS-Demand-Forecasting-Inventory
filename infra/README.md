@@ -52,7 +52,7 @@ Design notes:
 
 | | **IP mode** (`domain_name = ""`, default) | **Domain mode** |
 |---|---|---|
-| Web UI | `http://<frontend-bucket>.s3-website-<region>.amazonaws.com` (public bucket) | `https://app.<domain>` (CloudFront, private bucket, ACM certificate) |
+| Web UI | `http://<frontend-bucket>.s3-website-<region>.amazonaws.com` (public bucket) | `https://<domain>` and `https://www.<domain>` with `app_subdomain = ""`, otherwise `https://<app_subdomain>.<domain>` (CloudFront, private bucket, ACM certificate) |
 | API | `http://<elastic-ip>/api/v1` | `https://api.<domain>/api/v1` (Let's Encrypt, auto-renewed) |
 | Transport security | **None.** For evaluation only; do not use real passwords | TLS end to end |
 
@@ -115,6 +115,7 @@ Key variables (see `variables.tf` for all of them):
 | Variable | Default | Notes |
 |---|---|---|
 | `domain_name` / `letsencrypt_email` | `""` | Empty selects IP mode |
+| `app_subdomain` / `api_subdomain` | `app` / `api` | Web UI and API host names; `app_subdomain = ""` puts the web UI on the apex domain plus `www` |
 | `instance_type` | `t3.medium` | API host |
 | `db_instance_class` | `db.t4g.micro` | Use `db.t4g.medium` for the full demo database: with 1 GB of RAM the 2.6 GB database does not fit in memory and clock advances are 6-9x slower |
 | `app_db_name` | `""` (= `db_name`) | Database the app connects to, e.g. `dfios_sandbox` for the team dump |
