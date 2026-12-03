@@ -1,0 +1,166 @@
+# Continuous deployment to AWS (infra/README.md).
+#
+#   push to main ─► CI (ci.yml) ─► success ─► Deploy (this workflow)
+#     1. backend:  pack BE/ + infra/ of the tested commit ─► s3://<artifacts>/releases/<sha>.tar.gz (+ current.tar.gz)
+#                  ─► SSM Run Command: infra/scripts/deploy.sh on the API host ─► smoke test /api/health
+#     2. frontend: npm ci + build with VITE_API_URL ─► sync to the FE bucket (+ CloudFront invalidation in domain mode)
+#
+# Manual run (Actions ─► Deploy ─► Run workflow on main): redeploy main, or roll back by giving an older commit SHA.
+#
+# AWS access through GitHub OIDC: the role trusts only workflows of this repository running on refs/heads/main, so no
+# AWS key is stored in GitHub. Repository variables (Settings ─► Secrets and variables ─► Actions ─► Variables), values
+# from `terraform output github_variables`:
+#   AWS_REGION, AWS_DEPLOY_ROLE_ARN, ARTIFACTS_BUCKET, FRONTEND_BUCKET, API_INSTANCE_ID, VITE_API_URL
+#   CLOUDFRONT_DISTRIBUTION_ID (domain mode only)
+# While AWS_DEPLOY_ROLE_ARN is unset, both jobs are skipped.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit to deploy (empty = latest main). Use an older SHA to roll back."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  # the commit under deployment: the one CI just tested, the manual input, or the head of main
+  DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || inputs.sha || github.sha }}
+
+jobs:
+  backend:
+    # only CI runs of pushes to main of this repository (never forks or pull requests), or a manual run on main
+    if: >-
+      vars.AWS_DEPLOY_ROLE_ARN != '' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pack.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Pack and upload the backend bundle
+        id: pack
+        env:
+          BUCKET: ${{ vars.ARTIFACTS_BUCKET }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # same layout as infra/scripts/release.sh: tracked files under BE/ and infra/ + a RELEASE stamp
+          git ls-files -- BE infra > files.txt
+          # a commit older than the infra/ folder cannot be deployed (deploy.sh would delete itself and the units)
+          grep -qx infra/scripts/deploy.sh files.txt || { echo "::error::$sha has no infra/scripts/deploy.sh"; exit 1; }
+          echo "$(git rev-parse --short HEAD) $(date -u +%Y-%m-%dT%H:%M:%SZ) github-actions run ${GITHUB_RUN_ID}" > RELEASE
+          tar -czf release.tar.gz -T files.txt RELEASE
+          echo "$(wc -l < files.txt) files, $(du -h release.tar.gz | cut -f1), $(cat RELEASE)"
+          aws s3 cp --only-show-errors release.tar.gz "s3://$BUCKET/releases/$sha.tar.gz"
+          aws s3 cp --only-show-errors "s3://$BUCKET/releases/$sha.tar.gz" "s3://$BUCKET/releases/current.tar.gz"
+
+      - name: Run deploy.sh on the API host
+        env:
+          INSTANCE_ID: ${{ vars.API_INSTANCE_ID }}
+        run: |
+          set -euo pipefail
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "github-actions ${DEPLOY_SHA::7}" \
+            --parameters 'commands=["bash /opt/dfios/app/infra/scripts/deploy.sh"],executionTimeout=["900"]' \
+            --query Command.CommandId --output text)
+          echo "SSM command $command_id"
+          status=Pending
+          for _ in $(seq 1 100); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in
+              Pending|InProgress|Delayed) continue ;;
+              *) break ;;
+            esac
+          done
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent,StandardErrorContent]' --output text
+          echo "Status: $status"
+          test "$status" = "Success"
+
+      - name: Smoke test the API
+        env:
+          API_URL: ${{ vars.VITE_API_URL }}
+        run: |
+          health="${API_URL%/v1}/health"   # .../api/v1 -> .../api/health
+          for _ in $(seq 1 10); do
+            if curl -fsS --max-time 10 "$health"; then echo; exit 0; fi
+            sleep 6
+          done
+          echo "API not healthy at $health"; exit 1
+
+  frontend:
+    needs: backend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: FE
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.backend.outputs.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: FE/package-lock.json
+
+      - run: npm ci
+
+      - name: Build
+        env:
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
+        run: npm run build
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Upload to S3
+        env:
+          BUCKET: ${{ vars.FRONTEND_BUCKET }}
+        run: |
+          set -euo pipefail
+          # Hashed bundles: cache forever, upload first. Old bundles are kept so open tabs can still lazy-load chunks.
+          aws s3 sync --only-show-errors dist/assets "s3://$BUCKET/assets" --cache-control "public,max-age=31536000,immutable"
+          # Everything else (index.html, favicon, ...): always revalidate; uploaded last so it never points at
+          # bundles that are not there yet.
+          aws s3 sync --only-show-errors dist "s3://$BUCKET" --exclude "assets/*" --cache-control "no-cache" --delete
+
+      - name: Invalidate CloudFront
+        if: vars.CLOUDFRONT_DISTRIBUTION_ID != ''   # IP mode serves the S3 website directly
+        run: |
+          aws cloudfront create-invalidation \
+            --distribution-id "${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}" \
+            --paths "/*" --query Invalidation.Id --output text
