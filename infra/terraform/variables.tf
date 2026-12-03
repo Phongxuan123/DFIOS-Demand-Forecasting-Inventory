@@ -28,7 +28,7 @@ variable "domain_name" {
 }
 
 variable "app_subdomain" {
-  description = "Subdomain of the web UI (CloudFront + S3)."
+  description = "Subdomain of the web UI (CloudFront + S3). Empty = the apex domain, with www.<domain> as an alias."
   type        = string
   default     = "app"
 }
