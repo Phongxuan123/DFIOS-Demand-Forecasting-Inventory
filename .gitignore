@@ -293,3 +293,6 @@ docs/handoff/
 
 # TLS certificates for docker-compose.https.yml (never commit keys)
 deploy/certs/
+
+# Team data package (M5 artifacts + demo DB dump): Kaggle terms forbid publishing it
+DFIOS_GOI_CHO_NHOM/

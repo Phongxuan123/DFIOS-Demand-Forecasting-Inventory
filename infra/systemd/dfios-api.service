@@ -1,0 +1,27 @@
+[Unit]
+Description=DFIOS API (FastAPI / uvicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dfios
+Group=dfios
+WorkingDirectory=/opt/dfios/app/BE
+# Heavy batch jobs go to dfios-worker; the worker owns the schedules. Only nginx (localhost) may set X-Forwarded-For.
+# These override BE/.env (python-dotenv never overrides variables already set).
+Environment=DFIOS_BATCH_EXECUTOR=queue
+Environment=DFIOS_SCHEDULER=0
+Environment=TRUSTED_PROXIES=127.0.0.1
+Environment=PYTHONUNBUFFERED=1
+# One process: the SSE event bus and the result cache live in memory.
+ExecStart=/opt/dfios/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --timeout-graceful-shutdown 20
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
