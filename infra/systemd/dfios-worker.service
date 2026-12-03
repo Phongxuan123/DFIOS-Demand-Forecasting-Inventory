@@ -1,0 +1,25 @@
+[Unit]
+Description=DFIOS worker (queued batch jobs J1-J6/J5 and the batch scheduler)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dfios
+Group=dfios
+WorkingDirectory=/opt/dfios/app/BE
+Environment=DFIOS_BATCH_EXECUTOR=queue
+Environment=PYTHONUNBUFFERED=1
+# DFIOS_SCHEDULER (cron schedules on/off) comes from BE/.env, i.e. the Terraform variable enable_scheduler.
+ExecStart=/opt/dfios/venv/bin/python -m app.worker
+Restart=always
+RestartSec=5
+# Give a running batch job time to finish on stop/restart.
+TimeoutStopSec=120
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

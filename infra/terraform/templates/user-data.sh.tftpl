@@ -1,0 +1,56 @@
+#!/bin/bash
+# First boot of the DFIOS API host: write the deploy config, fetch the code (S3 bundle or git clone), then hand over
+# to infra/scripts/server-setup.sh. Log: /var/log/dfios-setup.log
+set -euxo pipefail
+exec > >(tee -a /var/log/dfios-setup.log) 2>&1
+export PATH="$PATH:/snap/bin"
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y git rsync
+command -v aws >/dev/null 2>&1 || snap install aws-cli --classic
+
+mkdir -p /etc/dfios
+cat > /etc/dfios/deploy.conf <<'EOF'
+AWS_REGION=${region}
+DEPLOY_SOURCE=${deploy_source}
+RELEASE_KEY=${release_key}
+REPO_URL=${repo_url}
+REPO_BRANCH=${repo_branch}
+APP_DIR=${app_dir}
+DATA_DIR=${data_dir}
+ARTIFACTS_BUCKET=${artifacts_bucket}
+SSM_ENV_PATH=${ssm_env_path}
+API_FQDN=${api_fqdn}
+LETSENCRYPT_EMAIL=${letsencrypt_email}
+SWAP_GB=${swap_gb}
+EOF
+chmod 644 /etc/dfios/deploy.conf
+
+id dfios >/dev/null 2>&1 || useradd --system --create-home --home-dir /opt/dfios --shell /usr/sbin/nologin dfios
+
+if [ "${deploy_source}" = "git" ]; then
+  if [ ! -d "${app_dir}/.git" ]; then
+    sudo -u dfios git clone --branch "${repo_branch}" "${repo_url}" "${app_dir}"
+  fi
+else
+  # The bundle is uploaded by infra/scripts/release.sh after terraform apply: wait up to 60 minutes for it.
+  for i in $(seq 1 120); do
+    if aws s3api head-object --region "${region}" --bucket "${artifacts_bucket}" --key "${release_key}" >/dev/null 2>&1; then
+      break
+    fi
+    if [ "$i" -eq 120 ]; then
+      echo "No code bundle at s3://${artifacts_bucket}/${release_key} after 60 minutes."
+      echo "Upload it (infra/scripts/release.sh upload), then re-run: sudo bash /var/lib/cloud/instance/scripts/part-001"
+      exit 1
+    fi
+    sleep 30
+  done
+  mkdir -p "${app_dir}"
+  aws s3 cp --region "${region}" "s3://${artifacts_bucket}/${release_key}" /tmp/dfios-release.tar.gz
+  tar -xzf /tmp/dfios-release.tar.gz -C "${app_dir}"
+  rm -f /tmp/dfios-release.tar.gz
+  chown -R dfios:dfios "${app_dir}"
+fi
+
+bash "${app_dir}/infra/scripts/server-setup.sh"

@@ -1,0 +1,21 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+
+# IP mode (default): leave domain_name empty. Web UI on the S3 website endpoint, API on http://<Elastic IP>.
+# Domain mode: set both, the Route53 public hosted zone of domain_name must already exist.
+domain_name       = ""
+letsencrypt_email = ""
+
+# s3  (default): code uploaded from a workstation with infra/scripts/release.sh, no GitHub access needed.
+# git: the host clones repo_url@repo_branch (the branch must contain infra/); pair with enable_github_deploy.
+deploy_source        = "s3"
+enable_github_deploy = false
+# repo_branch        = "main"
+
+# Optional overrides (defaults shown)
+# region             = "ap-southeast-1"
+# instance_type      = "t3.medium"        # t3.large if the API runs out of memory
+# db_instance_class  = "db.t4g.micro"
+# app_subdomain      = "app"
+# api_subdomain      = "api"
+# create_github_oidc_provider = true      # false if the account already has the GitHub OIDC provider
+# db_deletion_protection      = true      # set false before terraform destroy
