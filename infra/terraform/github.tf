@@ -6,6 +6,19 @@
 locals {
   github_enabled = var.enable_github_deploy
 
+  # Subjects allowed to assume the deploy role: the ID-qualified format GitHub issues now and the legacy one.
+  github_owner     = split("/", var.github_repository)[0]
+  github_repo_name = split("/", var.github_repository)[1]
+  github_oidc_subjects = compact([
+    "repo:${var.github_repository}:ref:refs/heads/${var.github_deploy_branch}",
+    var.github_repository_ids == null ? "" : format(
+      "repo:%s@%s/%s@%s:ref:refs/heads/%s",
+      local.github_owner, var.github_repository_ids.owner,
+      local.github_repo_name, var.github_repository_ids.repository,
+      var.github_deploy_branch,
+    ),
+  ])
+
   github_oidc_provider_arn = (
     var.create_github_oidc_provider
     ? one(aws_iam_openid_connect_provider.github[*].arn)
@@ -40,7 +53,7 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/${var.github_deploy_branch}"]
+      values   = local.github_oidc_subjects
     }
   }
 }

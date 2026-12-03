@@ -187,6 +187,20 @@ variable "github_repository" {
   default     = "Phongxuan123/DFIOS-Demand-Forecasting-Inventory"
 }
 
+variable "github_repository_ids" {
+  description = <<-EOT
+    Numeric GitHub IDs of the owner and the repository ({ owner = "...", repository = "..." }), from
+    https://api.github.com/repos/<owner>/<repo>. GitHub now issues OIDC subjects that embed them
+    (repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:...), which also protects against a renamed or recreated repository.
+    Null = trust only the legacy subject format without IDs.
+  EOT
+  type = object({
+    owner      = string
+    repository = string
+  })
+  default = null
+}
+
 variable "github_deploy_branch" {
   description = "Only workflows running on this branch may assume the deploy role."
   type        = string
