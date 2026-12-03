@@ -122,6 +122,7 @@ Key variables (see `variables.tf` for all of them):
 | `enable_scheduler` | `false` | Cron schedules in the worker; keep off for the replay demo database |
 | `enable_github_deploy` | `false` | GitHub OIDC provider + deploy role (section 7) |
 | `create_github_oidc_provider` | `true` | `false` if the account already has the GitHub OIDC provider |
+| `github_repository_ids` | `null` | `{ owner, repository }` numeric IDs from `https://api.github.com/repos/<owner>/<repo>`; GitHub OIDC subjects now embed them, so set them or the deploy role cannot be assumed |
 | `db_deletion_protection` | `true` | Set `false` before `terraform destroy` |
 
 After `apply`, the host waits for a code bundle in `s3://<artifacts-bucket>/releases/current.tar.gz` (up to 60 min),
@@ -210,7 +211,7 @@ push to main, CI green ─► Deploy (deploy.yml)
 
 Setup:
 
-1. Set `enable_github_deploy = true` and `terraform apply`. This creates the GitHub OIDC provider and the role
+1. Set `enable_github_deploy = true` and `github_repository_ids`, then `terraform apply`. This creates the GitHub OIDC provider and the role
    `dfios-prod-github-deploy`, which trusts only workflows of `github_repository` running on `refs/heads/main` and can
    only write to the web bucket and `releases/`, invalidate CloudFront, and run commands on the API host.
 2. Create the **repository variables** (Settings → Secrets and variables → Actions → *Variables*, not *Secrets*) from
