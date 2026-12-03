@@ -97,11 +97,14 @@ class Settings:
     # P-05: thư mục chứa artifact khoa học (parquet, npz, csv, MODEL/*).
     ARTIFACTS_DIR: str = os.getenv("DFIOS_ARTIFACTS_DIR", "")
 
-    # Allow Frontend Vite dev server
+    # Allowed browser origins, comma-separated in CORS_ORIGINS (e.g. https://app.example.com when the web UI is
+    # served from another domain than the API). Defaults to the local Vite dev server.
     CORS_ORIGINS: list[str] = [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:3000",
+        o.strip()
+        for o in os.getenv(
+            "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+        ).split(",")
+        if o.strip()
     ]
 
 settings = Settings()
